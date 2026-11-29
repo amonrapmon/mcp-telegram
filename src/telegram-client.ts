@@ -22,7 +22,8 @@ import type { ProxyInterface } from "telegram/network/connection/TCPMTProxy.js";
 import { computeCheck } from "telegram/Password.js";
 import { StringSession } from "telegram/sessions/index.js";
 import { Api } from "telegram/tl/index.js";
-import { getInputUser, getPeerId } from "telegram/Utils.js";
+import { getInputPeer, getInputUser, getPeerId } from "telegram/Utils.js";
+import { forumRequest, type ForumTopicsResponse, toggleForumRequest } from "./tl/forum-topics.js";
 import { secureSessionDir } from "./lock.js";
 import {
   describeMessageMedia,
@@ -386,7 +387,7 @@ function ensureSessionDir(filePath: string): void {
 /** Media descriptor in message lists; `title`/`text` are Instant View page content, not the author's text. */
 export type MessageMediaInfo = { type: string; fileName?: string; size?: number } & InstantViewSummary;
 
-/** Position in a forum topic list for channels.GetForumTopics */
+/** Position in a forum topic list for messages.GetForumTopics */
 type ForumTopicsCursor = { offsetDate: number; offsetId: number; offsetTopic: number };
 /** Time for reading topics in one call; what is left is reported as remaining */
 const FORUM_READ_TIME_BUDGET_MS = 20_000;
@@ -1955,15 +1956,15 @@ export class TelegramService {
     const out: Array<{ id: number; topMessage: number; unreadCount: number }> = [];
     let cursor: ForumTopicsCursor = from ?? { offsetDate: 0, offsetId: 0, offsetTopic: 0 };
     for (let page = 0; page < FORUM_READ_MAX_PAGES; page++) {
-      const result = await this.client.invoke(
-        new Api.channels.GetForumTopics({
-          channel,
+      const result = (await this.client.invoke(
+        forumRequest("GetForumTopics", {
+          peer: getInputPeer(channel),
           limit: pageSize,
           offsetDate: cursor.offsetDate,
           offsetId: cursor.offsetId,
           offsetTopic: cursor.offsetTopic,
         }),
-      );
+      )) as unknown as ForumTopicsResponse;
       const topics = result.topics.filter((t): t is Api.ForumTopic => t instanceof Api.ForumTopic);
       for (const t of topics) out.push({ id: t.id, topMessage: t.topMessage, unreadCount: t.unreadCount });
       const last = topics.at(-1);
@@ -3619,15 +3620,15 @@ export class TelegramService {
     if (!this.client || !this.connected) throw new Error(NOT_CONNECTED_ERROR);
     const entity = await this.resolveChat(chatId);
     if (!(entity instanceof Api.Channel)) throw new Error("Forum topics are only available in supergroups");
-    const result = await this.client.invoke(
-      new Api.channels.GetForumTopics({
-        channel: entity,
+    const result = (await this.client.invoke(
+      forumRequest("GetForumTopics", {
+        peer: getInputPeer(entity),
         limit,
         offsetTopic: 0,
         offsetDate: 0,
         offsetId: 0,
       }),
-    );
+    )) as unknown as ForumTopicsResponse;
     const topics: Array<{
       id: number;
       title: string;
@@ -4287,7 +4288,7 @@ export class TelegramService {
       if (!entity.megagroup) {
         throw new Error("Forum mode is only available for supergroups, not broadcast channels");
       }
-      await this.client?.invoke(new Api.channels.ToggleForum({ channel: entity, enabled }));
+      await this.client?.invoke(toggleForumRequest(entity, enabled));
     }, `toggleForumMode ${chatId}`);
   }
 
@@ -4709,8 +4710,8 @@ export class TelegramService {
       }
       const randomId = bigInt(Math.floor(Math.random() * 1e15));
       const result = await this.client?.invoke(
-        new Api.channels.CreateForumTopic({
-          channel: entity,
+        forumRequest("CreateForumTopic", {
+          peer: getInputPeer(entity),
           title,
           iconColor,
           iconEmojiId: iconEmojiId ? bigInt(iconEmojiId) : undefined,
@@ -4757,8 +4758,8 @@ export class TelegramService {
         throw new Error("Forum topics are only available in forum supergroups");
       }
       await this.client?.invoke(
-        new Api.channels.EditForumTopic({
-          channel: entity,
+        forumRequest("EditForumTopic", {
+          peer: getInputPeer(entity),
           topicId,
           title: options.title,
           iconEmojiId: options.iconEmojiId ? bigInt(options.iconEmojiId) : undefined,
@@ -4777,8 +4778,8 @@ export class TelegramService {
         throw new Error("Forum topics are only available in forum supergroups");
       }
       await this.client?.invoke(
-        new Api.channels.DeleteTopicHistory({
-          channel: entity,
+        forumRequest("DeleteTopicHistory", {
+          peer: getInputPeer(entity),
           topMsgId: topicId,
         }),
       );
